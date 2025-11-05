@@ -14,23 +14,28 @@ jobs:
           sudo apt update
           sudo apt install -y openssh-server
 
-          # Ensure SSH service is running
           sudo systemctl enable ssh
           sudo systemctl restart ssh
 
-          # Allow password auth for SSH
+          # Enable password login
           sudo sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
-          sudo sed -i 's/^#*PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config
+          sudo sed -i 's/^#*ChallengeResponseAuthentication.*/ChallengeResponseAuthentication no/' /etc/ssh/sshd_config
+          sudo sed -i 's/^#*UsePAM.*/UsePAM yes/' /etc/ssh/sshd_config
+
           sudo systemctl restart ssh
 
-      - name: Create SSH user with Secure Password
+      - name: Create SSH User with Secure Password
         run: |
-          # Generate a strong random password
-          password=$(tr -dc 'A-Za-z0-9!@#$%&*' < /dev/urandom | head -c 20)
+          # Generate password
+          password=$(openssl rand -base64 16)
+          
+          # Create user first
+          sudo useradd -m -s /bin/bash ssh-user || true
+
+          # Set password
           echo "ssh-user:$password" | sudo chpasswd
 
-          # Create user
-          sudo useradd -m -s /bin/bash ssh-user || true
+          # Give sudo access
           sudo usermod -aG sudo ssh-user
 
           echo "SSH_USER=ssh-user" >> $GITHUB_ENV
@@ -45,28 +50,23 @@ jobs:
           TS_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
         run: |
           sudo tailscale up --authkey=$TS_KEY --hostname=gh-linux-$GITHUB_RUN_ID
-
-          # Get Tailscale IP
           ts_ip=$(tailscale ip -4)
           echo "TAILSCALE_IP=$ts_ip" >> $GITHUB_ENV
 
-      - name: Verify SSH Accessibility
+      - name: Verify SSH Port
         run: |
-          echo "Tailscale IP: $TAILSCALE_IP"
-          nc -zv $TAILSCALE_IP 22 || exit 1
-          echo "SSH port open!"
+          echo "Checking SSH on $TAILSCALE_IP"
+          nc -z $TAILSCALE_IP 22 || (echo "Port check failed" && exit 1)
 
-      - name: Display SSH Access Info & Keep Alive
+      - name: Display SSH Info & Keep Alive
         run: |
-          echo "======== SSH ACCESS ========"
-          echo "Host: $TAILSCALE_IP"
+          echo "===== SSH ACCESS ====="
+          echo "IP: $TAILSCALE_IP"
           echo "User: $SSH_USER"
           echo "Pass: $SSH_PASS"
-          echo "============================"
-          echo "Keep runner alive..."
+          echo "======================"
 
-          # Keep VM running
           while true; do
-            echo "[$(date)] SSH Active"
+            echo "[$(date)] Runner active..."
             sleep 300
           done
